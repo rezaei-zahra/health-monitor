@@ -18,7 +18,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path:
+            requirements-dev.txt
+            tools/sample-target/requirements.txt
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -28,5 +30,9 @@ jobs:
           ruff check .
           ruff format --check .
 
-      - name: Test
+      - name: Test (repo)
+        run: pytest
+
+      - name: Test (sample-target)
+        working-directory: tools/sample-target
         run: pytest
