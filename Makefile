@@ -21,7 +21,8 @@ format:  ## Fix style automatically
 	$(BIN)/ruff check --fix .
 	$(BIN)/ruff format .
 
-test:  ## Run tests
+test:  ## Run tests (repo checks, then each service)
 	$(BIN)/pytest
+	cd tools/sample-target && ../../$(BIN)/pytest
 
 check: lint test  ## Everything CI runs
