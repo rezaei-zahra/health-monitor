@@ -1,3 +1,4 @@
+-r tools/sample-target/requirements.txt
 pytest>=8.0
 ruff==0.17.7
 pre-commit>=3.7

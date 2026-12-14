@@ -18,7 +18,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path:
+            requirements-dev.txt
+            tools/sample-target/requirements.txt
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -28,5 +30,28 @@ jobs:
           ruff check .
           ruff format --check .
 
-      - name: Test
+      - name: Test (repo)
         run: pytest
+
+      - name: Test (sample-target)
+        working-directory: tools/sample-target
+        run: pytest
+
+  sample-target-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t sample-target:ci tools/sample-target
+
+      - name: Smoke test
+        run: |
+          docker run -d --name st -p 8000:8000 sample-target:ci
+          for i in $(seq 1 20); do
+            curl -fsS http://localhost:8000/health && break
+            sleep 1
+          done
+          curl -fsS http://localhost:8000/health
+          test "$(docker exec st id -u)" = "10001"
+          docker rm -f st
