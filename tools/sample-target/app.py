@@ -158,7 +158,7 @@ def create_app(
                 status = _validated_int(status, "status", 100, 599)
             if delay_ms is not None:
                 delay_ms = _validated_int(delay_ms, "delay_ms", 0, MAX_DELAY_MS)
-        except ValueError as exc:
+        except (TypeError, ValueError) as exc:
             return jsonify(error=str(exc)), 422
         behaviour.update(status, delay_ms)
         log.info("behaviour changed: %s", behaviour.snapshot())
