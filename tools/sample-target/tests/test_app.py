@@ -72,9 +72,7 @@ def test_reset_restores_initial_behaviour():
 
 
 def test_initial_behaviour_comes_from_environment():
-    client = create_app(
-        environ={"INITIAL_STATUS": "503", "SERVICE_NAME": "orders"}
-    ).test_client()
+    client = create_app(environ={"INITIAL_STATUS": "503", "SERVICE_NAME": "orders"}).test_client()
 
     response = client.get("/health")
     assert response.status_code == 503
@@ -103,9 +101,5 @@ def test_control_token_protects_control_endpoints_only():
     assert client.get("/healthz").status_code == 200
     assert client.get("/control").status_code == 401
     assert client.post("/crash").status_code == 401
-    assert (
-        client.get("/control", headers={"X-Control-Token": "wrong"}).status_code == 401
-    )
-    assert (
-        client.get("/control", headers={"X-Control-Token": "s3cret"}).status_code == 200
-    )
+    assert client.get("/control", headers={"X-Control-Token": "wrong"}).status_code == 401
+    assert client.get("/control", headers={"X-Control-Token": "s3cret"}).status_code == 200
