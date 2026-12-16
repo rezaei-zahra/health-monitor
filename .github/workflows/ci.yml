@@ -18,9 +18,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path:
+          cache-dependency-path: |
             requirements-dev.txt
             tools/sample-target/requirements.txt
+            services/health-service/requirements.txt
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -35,6 +36,10 @@ jobs:
 
       - name: Test (sample-target)
         working-directory: tools/sample-target
+        run: pytest
+
+      - name: Test (health-service)
+        working-directory: services/health-service
         run: pytest
 
   sample-target-image:

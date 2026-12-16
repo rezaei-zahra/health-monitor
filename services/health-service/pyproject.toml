@@ -1,0 +1,6 @@
+# Test configuration for this service only. Linting rules come from the root pyproject.toml.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"

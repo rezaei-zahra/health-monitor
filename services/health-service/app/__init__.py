@@ -1,0 +1,33 @@
+import logging
+import os
+import sys
+
+from flask import Flask
+
+from app.config import Config
+from app.extensions import db, migrate
+
+
+def configure_logging(level: str) -> None:
+    """Send logs to stdout and let the platform collect them (Twelve-Factor, factor 11)."""
+    logging.basicConfig(
+        level=level,
+        stream=sys.stdout,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        force=True,
+    )
+
+
+def create_app(config: Config | None = None) -> Flask:
+    if config is None:
+        config = Config.from_env(os.environ)
+
+    configure_logging(config.log_level)
+
+    app = Flask(__name__)
+    app.config["SQLALCHEMY_DATABASE_URI"] = config.database_url
+
+    db.init_app(app)
+    migrate.init_app(app, db)
+
+    return app
