@@ -4,6 +4,9 @@ import sys
 
 from flask import Flask
 
+# Importing the models registers their tables on db.metadata.
+# Without this import, `flask db migrate` would see an empty database design.
+from app import models  # noqa: F401
 from app.config import Config
 from app.extensions import db, migrate
 
