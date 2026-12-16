@@ -4,6 +4,3 @@
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
-
-[tool.ruff.lint.isort]
-known-first-party = ["app"]  # every service has its own `app` package

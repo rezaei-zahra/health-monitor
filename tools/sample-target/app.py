@@ -27,9 +27,7 @@ MAX_DELAY_MS = 60_000
 CRASH_DELAY_S = 0.2
 
 
-def _read_int(
-    environ: Mapping[str, str], name: str, default: int, low: int, high: int
-) -> int:
+def _read_int(environ: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:
     """Read an integer setting from the environment; fail fast when it is invalid."""
     raw = environ.get(name, "")
     if raw == "":
