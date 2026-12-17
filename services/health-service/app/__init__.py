@@ -8,6 +8,7 @@ from flask import Flask
 # Without this import, `flask db migrate` would see an empty database design.
 from app import models  # noqa: F401
 from app.config import Config
+from app.errors import register_error_handlers
 from app.extensions import db, migrate
 
 
@@ -32,5 +33,11 @@ def create_app(config: Config | None = None) -> Flask:
 
     db.init_app(app)
     migrate.init_app(app, db)
+
+    from app.controllers import health, targets
+
+    app.register_blueprint(health.bp)
+    app.register_blueprint(targets.bp)
+    register_error_handlers(app)
 
     return app
