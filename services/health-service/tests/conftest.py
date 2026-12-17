@@ -33,3 +33,8 @@ def tables(app):
     """An app whose tables were created straight from the models (no migrations)."""
     db.create_all()
     return app
+
+
+@pytest.fixture
+def client(tables):
+    return tables.test_client()
