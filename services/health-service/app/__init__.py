@@ -23,6 +23,8 @@ def configure_logging(level: str) -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         force=True,
     )
+    # httpx writes one INFO line per request; that would bury our own state-change lines.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def create_app(config: Config | None = None) -> Flask:
