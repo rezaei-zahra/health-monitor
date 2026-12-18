@@ -1,6 +1,7 @@
 """Read the service configuration from environment variables (Twelve-Factor, factor 3)."""
 
 import logging
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Self
@@ -18,10 +19,37 @@ def _normalize_database_url(url: str) -> str:
     return url
 
 
+def _whole_number(environ: Mapping[str, str], name: str, default: int) -> int:
+    raw = environ.get(name, str(default)).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ConfigError(f"{name} must be a whole number of at least 1, got {raw!r}")
+    return value
+
+
+def _positive_seconds(environ: Mapping[str, str], name: str, default: float) -> float:
+    raw = environ.get(name, str(default)).strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        value = 0.0
+    if not math.isfinite(value) or value <= 0:
+        raise ConfigError(f"{name} must be a number of seconds above 0, got {raw!r}")
+    return value
+
+
 @dataclass(frozen=True)
 class Config:
     database_url: str
     log_level: str = "INFO"
+    # Settings of the background checker (all optional, with safe defaults).
+    check_failure_threshold: int = 3
+    check_recovery_threshold: int = 2
+    check_tick_seconds: float = 1.0
+    check_max_workers: int = 10
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> Self:
@@ -35,4 +63,11 @@ class Config:
         if log_level not in logging.getLevelNamesMapping():
             raise ConfigError(f"LOG_LEVEL must be a valid logging level, got {log_level!r}")
 
-        return cls(database_url=_normalize_database_url(database_url), log_level=log_level)
+        return cls(
+            database_url=_normalize_database_url(database_url),
+            log_level=log_level,
+            check_failure_threshold=_whole_number(environ, "CHECK_FAILURE_THRESHOLD", 3),
+            check_recovery_threshold=_whole_number(environ, "CHECK_RECOVERY_THRESHOLD", 2),
+            check_tick_seconds=_positive_seconds(environ, "CHECK_TICK_SECONDS", 1.0),
+            check_max_workers=_whole_number(environ, "CHECK_MAX_WORKERS", 10),
+        )

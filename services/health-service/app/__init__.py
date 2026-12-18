@@ -7,7 +7,10 @@ from flask import Flask
 # Importing the models registers their tables on db.metadata.
 # Without this import, `flask db migrate` would see an empty database design.
 from app import models  # noqa: F401
+from app.checker.cli import checker_cli
 from app.config import Config
+
+# from app.controllers import health, targets
 from app.errors import register_error_handlers
 from app.extensions import db, migrate
 
@@ -30,11 +33,14 @@ def create_app(config: Config | None = None) -> Flask:
 
     app = Flask(__name__)
     app.config["SQLALCHEMY_DATABASE_URI"] = config.database_url
+    app.config["APP_CONFIG"] = config  # the checker command reads its settings from here
 
     db.init_app(app)
     migrate.init_app(app, db)
 
     from app.controllers import health, targets
+
+    app.cli.add_command(checker_cli)
 
     app.register_blueprint(health.bp)
     app.register_blueprint(targets.bp)

@@ -33,3 +33,45 @@ def test_log_level_is_case_insensitive():
 def test_unknown_log_level_is_rejected():
     with pytest.raises(ConfigError, match="LOG_LEVEL"):
         Config.from_env({"DATABASE_URL": "sqlite://", "LOG_LEVEL": "LOUD"})
+
+
+def test_checker_defaults():
+    config = Config.from_env({"DATABASE_URL": "sqlite://"})
+
+    assert config.check_failure_threshold == 3
+    assert config.check_recovery_threshold == 2
+    assert config.check_tick_seconds == 1.0
+    assert config.check_max_workers == 10
+
+
+def test_checker_settings_can_be_overridden():
+    config = Config.from_env(
+        {
+            "DATABASE_URL": "sqlite://",
+            "CHECK_FAILURE_THRESHOLD": "5",
+            "CHECK_RECOVERY_THRESHOLD": "4",
+            "CHECK_TICK_SECONDS": "0.5",
+            "CHECK_MAX_WORKERS": "20",
+        }
+    )
+
+    assert config.check_failure_threshold == 5
+    assert config.check_recovery_threshold == 4
+    assert config.check_tick_seconds == 0.5
+    assert config.check_max_workers == 20
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("CHECK_FAILURE_THRESHOLD", "0"),
+        ("CHECK_RECOVERY_THRESHOLD", "-1"),
+        ("CHECK_MAX_WORKERS", "many"),
+        ("CHECK_MAX_WORKERS", "2.5"),
+        ("CHECK_TICK_SECONDS", "0"),
+        ("CHECK_TICK_SECONDS", "soon"),
+    ],
+)
+def test_bad_checker_settings_name_the_variable(name, value):
+    with pytest.raises(ConfigError, match=name):
+        Config.from_env({"DATABASE_URL": "sqlite://", name: value})
