@@ -1,7 +1,11 @@
 # health-service
 
 Keeps the list of services to monitor (the "targets") and exposes it as a small REST API.
-Targets are stored in PostgreSQL. This service does not probe anything yet.
+Targets are stored in PostgreSQL. A second process, the **checker**, probes the enabled
+targets on their schedule and logs every change of state.
+
+It is one codebase that runs as two processes: the API (`flask run`) and the checker
+(`flask checker run`).
 
 ## Endpoints
 
@@ -47,6 +51,11 @@ All settings come from environment variables.
 |---|---|---|
 | `DATABASE_URL` | required | For example `postgresql://health:secret@localhost:5432/health` |
 | `LOG_LEVEL` | `INFO` | Python log level |
+| `CHECK_FAILURE_THRESHOLD` | `3` | Failed probes in a row before a target is `down` |
+| `CHECK_RECOVERY_THRESHOLD` | `2` | Successful probes in a row before a `down` target is `up` again |
+| `CHECK_TICK_SECONDS` | `1.0` | How often the checker looks for targets that are due |
+| `CHECK_MAX_WORKERS` | `10` | How many probes can run at the same time |
+
 
 The service stops at startup with a clear message if `DATABASE_URL` is missing.
 
@@ -76,7 +85,35 @@ curl -i -X POST localhost:5001/targets -H 'Content-Type: application/json' \
 curl localhost:5001/targets
 curl localhost:5001/readyz
 ```
+## The checker
 
+```bash
+flask --app app checker run          # run until Ctrl+C or SIGTERM
+flask --app app checker run --once   # probe every target one time and exit
+```
+
+Each probe is an HTTP `GET` to the target's `url` that does not follow redirects. It is a
+success when the status equals `expected_status` before `timeout_seconds` pass.
+
+| State | Meaning |
+|---|---|
+| `unknown` | Not probed yet |
+| `up` | The last probe succeeded |
+| `degraded` | Failing, but fewer than `CHECK_FAILURE_THRESHOLD` times in a row |
+| `down` | Failed `CHECK_FAILURE_THRESHOLD` times in a row; stays down until `CHECK_RECOVERY_THRESHOLD` successes in a row |
+
+Normal probes are logged at `DEBUG`. A change of state is logged at `INFO` (better) or
+`WARNING` (worse):
+
+```text
+WARNING app.checker state_change target=sample ok=False latency_ms=3 error=expected status 200, got 503 from=up to=degraded
+```
+
+The current health is kept in memory only, so it starts again from `unknown` when the checker
+restarts. It is stored in the database in a later step.
+
+If the database is unreachable the checker logs an error and tries again on the next tick; it
+keeps what it already knows.
 ## Database migrations
 
 ```bash
@@ -107,3 +144,4 @@ data you want to keep.
 | `app/controllers/` | HTTP routes (Flask blueprints) |
 | `app/services/` | Business rules, no HTTP |
 | `migrations/` | Alembic migrations |
+| `app/checker/` | The checker process: state machine, probe, scheduler, `flask checker` command |
