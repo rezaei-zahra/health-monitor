@@ -7,7 +7,7 @@ import pytest
 
 from app.checker.probe import ProbeResult, ProbeTarget
 from app.checker.runner import Scheduler, log_outcome, run
-from app.checker.state import Policy, State
+from app.checker.state import Health, Policy, State
 
 POLICY = Policy(failure_threshold=3, recovery_threshold=2)
 OK = ProbeResult(ok=True, status_code=200, latency_ms=5.0, error=None)
@@ -232,6 +232,43 @@ def test_a_failing_load_does_not_make_the_scheduler_forget_what_it_knows(executo
     run(scheduler, load_targets, lambda outcome: None, stop, tick_seconds=0)
 
     assert scheduler.health_of(target.id).state is State.UP
+
+
+def test_restored_health_is_where_the_scheduler_carries_on(executor, clock):
+    scheduler = scheduler_with(lambda target: OK, executor, clock)
+    target = make_target(interval=10)
+    scheduler.restore({target.id: Health(state=State.DOWN, failures=4)})
+
+    (first,) = scheduler.tick([target])
+    clock.advance(10)
+    (second,) = scheduler.tick([target])
+
+    # it was down before the restart, so one success is not enough to trust it again
+    assert first.transition.health.state is State.DOWN
+    assert second.transition.health.state is State.UP
+
+
+def test_a_failing_report_does_not_stop_the_loop_or_the_other_reports(executor, clock, caplog):
+    scheduler = scheduler_with(lambda target: OK, executor, clock)
+    seen = []
+
+    def report(outcome):
+        seen.append(outcome.target.name)
+        if outcome.target.name == "a":
+            raise RuntimeError("cannot write to the database")
+
+    with caplog.at_level(logging.ERROR):
+        run(
+            scheduler,
+            lambda: [make_target("a"), make_target("b")],
+            report,
+            threading.Event(),
+            tick_seconds=60,
+            once=True,
+        )
+
+    assert seen == ["a", "b"]
+    assert "cannot write to the database" in caplog.text
 
 
 # --- what gets logged ----------------------------------------------------------------------

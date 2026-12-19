@@ -13,7 +13,8 @@ from flask.cli import AppGroup
 
 from app.checker.loader import make_loader
 from app.checker.probe import probe
-from app.checker.runner import Scheduler, log_outcome, run
+from app.checker.recorder import load_health, make_recorder
+from app.checker.runner import CheckOutcome, Scheduler, log_outcome, run
 from app.checker.state import Policy
 from app.config import Config
 
@@ -60,6 +61,14 @@ def run_checker(once: bool) -> None:
 
     with make_client() as client, ThreadPoolExecutor(config.check_max_workers) as executor:
         scheduler = Scheduler(probe_fn=partial(probe, client), policy=policy, executor=executor)
-        run(scheduler, make_loader(app), log_outcome, stop, config.check_tick_seconds, once=once)
+        # If the database is down right now we stop with an error and let the platform
+        # restart us (fail fast), instead of starting with a wrong picture of every target.
+        scheduler.restore(load_health(app))
+        record = make_recorder(app)
 
+        def report(outcome: CheckOutcome) -> None:
+            log_outcome(outcome)
+            record(outcome)
+
+        run(scheduler, make_loader(app), report, stop, config.check_tick_seconds, once=once)
     logger.info("checker stopped")

@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Executor
 from dataclasses import dataclass
 
@@ -41,6 +41,10 @@ class Scheduler:
         self._clock = clock
         self._health: dict[uuid.UUID, Health] = {}
         self._next_due: dict[uuid.UUID, float] = {}
+
+    def restore(self, health: Mapping[uuid.UUID, Health]) -> None:
+        """Start from the health an earlier run stored. Restored targets are probed at once."""
+        self._health.update(health)
 
     def health_of(self, target_id: uuid.UUID) -> Health:
         return self._health.get(target_id, Health())
@@ -115,7 +119,13 @@ def run(
             logger.exception("could not load targets, will try again")
         else:
             for outcome in scheduler.tick(targets):
-                report(outcome)
+                try:
+                    report(outcome)
+                except Exception:
+                    # One result we could not store must not hide the others or stop the loop.
+                    logger.exception(
+                        "could not report the result of target=%s", outcome.target.name
+                    )
         if once:
             return
         # Waiting on the event (not time.sleep) lets a stop signal interrupt the wait at once.
