@@ -2,7 +2,9 @@
 
 Keeps the list of services to monitor (the "targets") and exposes it as a small REST API.
 Targets are stored in PostgreSQL. A second process, the **checker**, probes the enabled
-targets on their schedule and logs every change of state.
+targets on their schedule, logs every change of state, and stores what it finds: every
+result, the current health of each target, and the periods when a target was down (incidents).
+The API can then answer "what is the status?".
 
 It is one codebase that runs as two processes: the API (`flask run`) and the checker
 (`flask checker run`).
@@ -16,6 +18,10 @@ It is one codebase that runs as two processes: the API (`flask run`) and the che
 | GET | `/targets/<id>` | Get one target | 200 |
 | PATCH | `/targets/<id>` | Change some fields of a target | 200 |
 | DELETE | `/targets/<id>` | Delete a target | 204 |
+| GET | `/summary` | How many targets are up, degraded, down, unknown | 200 |
+| GET | `/targets/<id>/status` | State, last probe, uptime and open incident of one target | 200 |
+| GET | `/targets/<id>/results` | The latest probe results of one target, newest first | 200 |
+| GET | `/incidents` | Periods when a target was down | 200 |
 | GET | `/healthz` | Liveness: the process is running | 200 |
 | GET | `/readyz` | Readiness: the database answers | 200 or 503 |
 
@@ -26,7 +32,7 @@ Errors are always JSON: `{"error": "<code>", "message": "..."}`.
 | 400 | The body is not a JSON object |
 | 404 | The target does not exist |
 | 409 | A target with this name already exists |
-| 422 | A field is invalid, or `timeout_seconds` is greater than `interval_seconds` |
+| 422 | A field or a query parameter is invalid, or `timeout_seconds` is greater than `interval_seconds` |
 | 503 | The database is not reachable |
 
 ### Target fields
@@ -109,11 +115,47 @@ Normal probes are logged at `DEBUG`. A change of state is logged at `INFO` (bett
 WARNING app.checker state_change target=sample ok=False latency_ms=3 error=expected status 200, got 503 from=up to=degraded
 ```
 
-The current health is kept in memory only, so it starts again from `unknown` when the checker
-restarts. It is stored in the database in a later step.
+The checker stores three things:
+
+| Table | What it holds |
+|---|---|
+| `check_results` | One row per probe: time, success, status code, latency, error |
+| `target_health` | The current state of each target. A restarted checker reads it and carries on, so a `down` target is not called `unknown` again |
+| `incidents` | A row for each period of `down`. `ended_at` is empty while the target is still down; there is at most one open incident per target |
+
+An incident starts when a target is declared `down` and ends with its first `up`. The checker
+looks at the state, not only at the change, so an incident that was missed by a failed write
+is opened by the next result.
 
 If the database is unreachable the checker logs an error and tries again on the next tick; it
-keeps what it already knows.
+keeps what it already knows. If it is unreachable when the checker *starts*, the checker stops
+with an error instead of starting with a wrong picture.
+
+Results are never deleted yet. At one probe every 30 seconds that is 2,880 rows per target
+per day.
+
+## Status endpoints
+
+| Endpoint | Query parameters | Default and limits |
+|---|---|---|
+| `GET /targets/<id>/status` | `window_hours` | 24, from 1 to 720. The window for `checks`, `uptime_percent` and `avg_latency_ms` |
+| `GET /targets/<id>/results` | `limit` | 50, from 1 to 500 |
+| `GET /incidents` | `status`, `target_id`, `limit` | `status` is `open`, `closed` or `all` (default `all`); `limit` 50, from 1 to 200 |
+
+Unknown parameters and out-of-range values are a 422. A target that does not exist is a 404.
+A paused (disabled) target is not counted in `/summary`, but an incident that was open when
+it was paused stays open until the target is probed again.
+
+```text
+GET /summary
+{
+  "generated_at": "2026-12-19T12:14:10.376993Z",
+  "open_incidents": 1,
+  "targets": {"degraded": 0, "disabled": 0, "down": 1, "total": 1, "unknown": 0, "up": 0}
+}
+```
+
+
 ## Database migrations
 
 ```bash
@@ -139,9 +181,9 @@ data you want to keep.
 
 | Folder | Role |
 |---|---|
-| `app/models/` | Database tables (SQLAlchemy) |
+| `app/models/` | Database tables (SQLAlchemy): targets, check results, target health, incidents |
 | `app/views/` | Shape and validation of request and response data (Pydantic) |
 | `app/controllers/` | HTTP routes (Flask blueprints) |
 | `app/services/` | Business rules, no HTTP |
 | `migrations/` | Alembic migrations |
-| `app/checker/` | The checker process: state machine, probe, scheduler, `flask checker` command |
+| `app/checker/` | The checker process: state machine, probe, scheduler, recorder, `flask checker` command |
