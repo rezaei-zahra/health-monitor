@@ -9,6 +9,7 @@ from flask import Flask
 from app import models  # noqa: F401
 from app.checker.cli import checker_cli
 from app.config import Config
+from app.controllers import health, status, targets
 
 # from app.controllers import health, targets
 from app.errors import register_error_handlers
@@ -40,12 +41,11 @@ def create_app(config: Config | None = None) -> Flask:
     db.init_app(app)
     migrate.init_app(app, db)
 
-    from app.controllers import health, targets
-
     app.cli.add_command(checker_cli)
 
     app.register_blueprint(health.bp)
     app.register_blueprint(targets.bp)
+    app.register_blueprint(status.bp)
     register_error_handlers(app)
 
     return app

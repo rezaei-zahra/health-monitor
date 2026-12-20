@@ -27,7 +27,7 @@ def register_error_handlers(app: Flask) -> None:
             {"field": ".".join(str(part) for part in e["loc"]), "message": e["msg"]}
             for e in exc.errors(include_url=False, include_context=False, include_input=False)
         ]
-        return _error(422, "validation_error", "The request body is not valid", details)
+        return _error(422, "validation_error", "The request is not valid", details)
 
     @app.errorhandler(InvalidTargetError)
     def invalid_target(exc: InvalidTargetError):

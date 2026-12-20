@@ -21,7 +21,8 @@ def _reset_database() -> None:
 
 @pytest.fixture
 def app():
-    app = create_app(Config(database_url=TEST_DATABASE_URL))
+    # from_env, so a plain postgresql:// URL gets the same driver as in the real app
+    app = create_app(Config.from_env({"DATABASE_URL": TEST_DATABASE_URL}))
     with app.app_context():
         _reset_database()
         yield app

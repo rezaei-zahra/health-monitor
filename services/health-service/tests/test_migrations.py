@@ -1,3 +1,4 @@
+import uuid
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -29,3 +30,38 @@ def test_migrations_match_the_models(app):
     with db.engine.connect() as connection:
         context = MigrationContext.configure(connection)
         assert compare_metadata(context, db.metadata) == []
+
+
+def test_the_check_tables_are_created_and_removed_by_the_second_migration(app):
+    upgrade(directory=MIGRATIONS)
+    assert {"check_results", "target_health", "incidents"} <= table_names()
+
+    downgrade(directory=MIGRATIONS, revision="0001")
+
+    assert table_names() & {"check_results", "target_health", "incidents"} == set()
+    assert "targets" in table_names()
+
+
+def test_health_rows_get_their_counter_defaults_after_upgrade(app):
+    """The migration, not only the model, must give the counters a default."""
+    upgrade(directory=MIGRATIONS)
+    target_id, now = str(uuid.uuid4()), "2026-12-18 12:00:00"
+
+    with db.engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO targets (id, name, url, created_at, updated_at) "
+                "VALUES (:id, 'sample', 'http://x/health', :now, :now)"
+            ),
+            {"id": target_id, "now": now},
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO target_health (target_id, state, state_since, updated_at) "
+                "VALUES (:id, 'up', :now, :now)"
+            ),
+            {"id": target_id, "now": now},
+        )
+        row = connection.execute(sa.text("SELECT failures, successes FROM target_health")).one()
+
+    assert (row.failures, row.successes) == (0, 0)

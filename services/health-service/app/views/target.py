@@ -1,7 +1,6 @@
 """The shape of target data going in and out of the API (the "V" of MVC)."""
 
 import uuid
-from datetime import UTC, datetime
 from typing import Annotated, Any, Self
 from urllib.parse import urlsplit
 
@@ -15,6 +14,7 @@ from pydantic import (
 )
 
 from app.models import Target
+from app.views.common import UtcDatetime
 
 
 def _check_http_url(value: str) -> str:
@@ -22,11 +22,6 @@ def _check_http_url(value: str) -> str:
     if parts.scheme not in {"http", "https"} or not parts.hostname:
         raise ValueError("url must start with http:// or https:// and include a host")
     return value
-
-
-def _as_utc(value: datetime) -> datetime:
-    """SQLite forgets the timezone. Everything we store is UTC, so put it back."""
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -81,8 +76,8 @@ class TargetRead(BaseModel):
     timeout_seconds: int
     expected_status: int
     enabled: bool
-    created_at: Annotated[datetime, AfterValidator(_as_utc)]
-    updated_at: Annotated[datetime, AfterValidator(_as_utc)]
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
 
 def render(target: Target) -> dict[str, Any]:
