@@ -1,9 +1,11 @@
 import uuid
 from datetime import datetime
+from ipaddress import ip_network
 
 import pytest
 from sqlalchemy.exc import OperationalError
 
+from app.security.ssrf import NetworkPolicy
 from app.services import target_service
 
 SAMPLE = {"name": "sample", "url": "http://sample:8000/health"}
@@ -195,3 +197,61 @@ def test_database_outage_is_a_503_not_a_crash(client, monkeypatch):
     response = client.get("/targets")
     assert response.status_code == 503
     assert response.get_json()["error"] == "database_unavailable"
+
+
+# ---- which addresses a target may have (SSRF) ----
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://127.0.0.1:8000/health",
+        "http://localhost:8000/health",
+        "http://[::1]:8000/health",
+        "http://10.0.0.5/health",
+        "http://user:secret@sample:8000/health",
+    ],
+)
+def test_create_with_a_forbidden_address_is_422(client, url):
+    response = client.post("/targets", json=SAMPLE | {"url": url})
+
+    assert response.status_code == 422
+    body = response.get_json()
+    assert body["error"] == "invalid_target"
+    assert body["message"].startswith("url is not allowed:")
+    assert client.get("/targets").get_json() == []
+
+
+def test_patch_to_a_forbidden_address_is_422_and_changes_nothing(client):
+    created = create(client)
+
+    response = client.patch(f"/targets/{created['id']}", json={"url": "http://10.0.0.5/"})
+
+    assert response.status_code == 422
+    assert client.get(f"/targets/{created['id']}").get_json()["url"] == SAMPLE["url"]
+
+
+def test_create_uses_the_policy_of_the_application(app, client):
+    app.config["TARGET_POLICY"] = NetworkPolicy(allowed_networks=(ip_network("127.0.0.0/8"),))
+
+    response = client.post("/targets", json=SAMPLE | {"url": "http://127.0.0.1:8000/health"})
+
+    assert response.status_code == 201
+
+
+def test_patch_uses_the_policy_of_the_application(app, client):
+    created = create(client)
+    app.config["TARGET_POLICY"] = NetworkPolicy(allowed_networks=(ip_network("127.0.0.0/8"),))
+
+    response = client.patch(f"/targets/{created['id']}", json={"url": "http://127.0.0.1:8000/"})
+
+    assert response.status_code == 200
+    assert response.get_json()["url"] == "http://127.0.0.1:8000/"
+
+
+def test_a_name_is_accepted_even_if_it_might_point_inside(client):
+    # Names are checked every time the checker probes them, not when they are registered.
+    response = client.post("/targets", json=SAMPLE | {"url": "http://maybe-inside.test/health"})
+
+    assert response.status_code == 201
