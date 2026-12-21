@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Self
 
+from app.security.ssrf import IPNetwork, parse_networks
+
 
 class ConfigError(RuntimeError):
     """Raised at startup when the configuration is missing or invalid."""
@@ -41,6 +43,13 @@ def _positive_seconds(environ: Mapping[str, str], name: str, default: float) -> 
     return value
 
 
+def _networks(environ: Mapping[str, str], name: str) -> tuple[IPNetwork, ...]:
+    try:
+        return parse_networks(environ.get(name, ""))
+    except ValueError as exc:
+        raise ConfigError(f"{name}: {exc}") from None
+
+
 @dataclass(frozen=True)
 class Config:
     database_url: str
@@ -50,6 +59,8 @@ class Config:
     check_recovery_threshold: int = 2
     check_tick_seconds: float = 1.0
     check_max_workers: int = 10
+    # Private networks the checker may probe. Empty: public addresses only (SSRF protection).
+    target_allowed_networks: tuple[IPNetwork, ...] = ()
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> Self:
@@ -70,4 +81,5 @@ class Config:
             check_recovery_threshold=_whole_number(environ, "CHECK_RECOVERY_THRESHOLD", 2),
             check_tick_seconds=_positive_seconds(environ, "CHECK_TICK_SECONDS", 1.0),
             check_max_workers=_whole_number(environ, "CHECK_MAX_WORKERS", 10),
+            target_allowed_networks=_networks(environ, "TARGET_ALLOWED_NETWORKS"),
         )

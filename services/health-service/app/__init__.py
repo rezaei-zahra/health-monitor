@@ -14,6 +14,7 @@ from app.controllers import health, status, targets
 # from app.controllers import health, targets
 from app.errors import register_error_handlers
 from app.extensions import db, migrate
+from app.security.ssrf import NetworkPolicy
 
 
 def configure_logging(level: str) -> None:
@@ -37,6 +38,8 @@ def create_app(config: Config | None = None) -> Flask:
     app = Flask(__name__)
     app.config["SQLALCHEMY_DATABASE_URI"] = config.database_url
     app.config["APP_CONFIG"] = config  # the checker command reads its settings from here
+    # One policy for the whole application: the API and the checker must agree on it.
+    app.config["TARGET_POLICY"] = NetworkPolicy(allowed_networks=config.target_allowed_networks)
 
     db.init_app(app)
     migrate.init_app(app, db)

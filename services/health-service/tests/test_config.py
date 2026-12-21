@@ -1,5 +1,8 @@
+from ipaddress import ip_network
+
 import pytest
 
+from app import create_app
 from app.config import Config, ConfigError
 
 
@@ -42,6 +45,34 @@ def test_checker_defaults():
     assert config.check_recovery_threshold == 2
     assert config.check_tick_seconds == 1.0
     assert config.check_max_workers == 10
+
+
+def test_by_default_only_public_addresses_may_be_probed():
+    config = Config.from_env({"DATABASE_URL": "sqlite://"})
+
+    assert config.target_allowed_networks == ()
+
+
+def test_allowed_networks_can_be_listed():
+    config = Config.from_env(
+        {"DATABASE_URL": "sqlite://", "TARGET_ALLOWED_NETWORKS": "10.0.0.0/8, 127.0.0.0/8"}
+    )
+
+    assert config.target_allowed_networks == (ip_network("10.0.0.0/8"), ip_network("127.0.0.0/8"))
+
+
+def test_the_application_builds_its_policy_from_the_configuration():
+    config = Config.from_env({"DATABASE_URL": "sqlite://", "TARGET_ALLOWED_NETWORKS": "10.0.0.0/8"})
+
+    app = create_app(config)
+
+    assert app.config["TARGET_POLICY"].allowed_networks == (ip_network("10.0.0.0/8"),)
+
+
+@pytest.mark.parametrize("value", ["banana", "10.0.0.5/8", "169.254.0.0/16", "0.0.0.0/0"])
+def test_bad_allowed_networks_name_the_variable(value):
+    with pytest.raises(ConfigError, match="TARGET_ALLOWED_NETWORKS"):
+        Config.from_env({"DATABASE_URL": "sqlite://", "TARGET_ALLOWED_NETWORKS": value})
 
 
 def test_checker_settings_can_be_overridden():
