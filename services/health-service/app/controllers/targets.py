@@ -1,7 +1,8 @@
 import uuid
 
-from flask import Blueprint, abort, request
+from flask import Blueprint, abort, current_app, request
 
+from app.security.ssrf import NetworkPolicy
 from app.services import target_service as service
 from app.views.target import TargetCreate, TargetUpdate, render
 
@@ -15,10 +16,14 @@ def _json_body() -> dict:
     return body
 
 
+def _policy() -> NetworkPolicy:
+    return current_app.config["TARGET_POLICY"]
+
+
 @bp.post("")
 def create_target():
     data = TargetCreate.model_validate(_json_body())
-    target = service.create_target(data)
+    target = service.create_target(data, _policy())
     return render(target), 201, {"Location": f"/targets/{target.id}"}
 
 
@@ -35,7 +40,7 @@ def get_target(target_id: uuid.UUID):
 @bp.patch("/<uuid:target_id>")
 def update_target(target_id: uuid.UUID):
     data = TargetUpdate.model_validate(_json_body())
-    return render(service.update_target(target_id, data))
+    return render(service.update_target(target_id, data, _policy()))
 
 
 @bp.delete("/<uuid:target_id>")
