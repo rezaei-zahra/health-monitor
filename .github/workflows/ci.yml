@@ -22,6 +22,7 @@ jobs:
             requirements-dev.txt
             tools/sample-target/requirements.txt
             services/health-service/requirements.txt
+            services/gateway/requirements.txt
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -40,6 +41,10 @@ jobs:
 
       - name: Test (health-service)
         working-directory: services/health-service
+        run: pytest
+
+      - name: Test (gateway)
+        working-directory: services/gateway
         run: pytest
 
   sample-target-image:
