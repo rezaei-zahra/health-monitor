@@ -32,7 +32,7 @@ Errors are always JSON: `{"error": "<code>", "message": "..."}`.
 | 400 | The body is not a JSON object |
 | 404 | The target does not exist |
 | 409 | A target with this name already exists |
-| 422 | A field or a query parameter is invalid, or `timeout_seconds` is greater than `interval_seconds` |
+| 422 | A field or a query parameter is invalid, `timeout_seconds` is greater than `interval_seconds`, or the `url` points at an address that is not allowed (see below) |
 | 503 | The database is not reachable |
 
 ### Target fields
@@ -60,8 +60,7 @@ All settings come from environment variables.
 | `CHECK_FAILURE_THRESHOLD` | `3` | Failed probes in a row before a target is `down` |
 | `CHECK_RECOVERY_THRESHOLD` | `2` | Successful probes in a row before a `down` target is `up` again |
 | `CHECK_TICK_SECONDS` | `1.0` | How often the checker looks for targets that are due |
-| `CHECK_MAX_WORKERS` | `10` | How many probes can run at the same time |
-
+| `TARGET_ALLOWED_NETWORKS` | empty | Private networks the checker may probe, comma-separated, for example `10.0.0.0/8,127.0.0.0/8`. Empty means public addresses only |
 
 The service stops at startup with a clear message if `DATABASE_URL` is missing.
 
@@ -134,6 +133,45 @@ with an error instead of starting with a wrong picture.
 Results are never deleted yet. At one probe every 30 seconds that is 2,880 rows per target
 per day.
 
+## Which addresses a target may have
+
+The checker sends requests to URLs that users register. Without a rule, a user could make the
+service request internal addresses for them, for example the cloud metadata service that hands
+out credentials. This is called SSRF (server-side request forgery).
+
+| Address | Allowed? |
+|---|---|
+| Public addresses | Yes |
+| Private, loopback and similar (`10.x`, `192.168.x`, `127.x`, `::1`, `fc00::/7`, `100.64.0.0/10`) | Only inside `TARGET_ALLOWED_NETWORKS` |
+| Link-local (`169.254.0.0/16`, `fe80::/10`, which includes the metadata service), multicast, unspecified, reserved, and the Alibaba and AWS IPv6 metadata addresses | Never, whatever the configuration says |
+
+The rule is applied twice:
+
+1. **When a target is registered or its `url` changes** (`POST` and `PATCH /targets`). A URL with a
+   forbidden address, `localhost`, or a `user:password@` part is a 422. This is quick feedback
+   only. A name such as `example.com` cannot be judged without DNS, so it is accepted here.
+2. **Every time the checker probes.** The name is resolved, every answer must be allowed, and the
+   request is sent to the address that was checked, not to the name again, so a DNS answer that
+   changes between the check and the connection does not help an attacker. The certificate of an
+   https target is still verified against its name. A blocked target is stored as a failed probe
+   with the error `BlockedTargetError`.
+
+`TARGET_ALLOWED_NETWORKS` is checked at start-up: a typo, or a network that covers a never-allowed
+range such as `169.254.0.0/16` or `0.0.0.0/0`, stops the service with an error.
+
+For local development the sample-target runs on `localhost`, so `.env.example` sets
+`TARGET_ALLOWED_NETWORKS=127.0.0.0/8`. In production list only the networks you monitor.
+
+Limits of this protection:
+
+- The checker connects directly. `HTTP_PROXY` and similar variables are ignored.
+- It tries only the first resolved address, with no fallback to the next one.
+- A DNS lookup has no time limit of its own and uses one of the `CHECK_MAX_WORKERS` threads.
+- The probe reads the whole response body, so a hostile target can send a lot of data.
+- Redirects are not followed. If you turn that on, each hop is still checked by the guard.
+- A target that is not reachable still tells its owner something (`ConnectError` or
+  `timeout` or a status), so an allowed network can be scanned. Keep the list short.
+
 ## Status endpoints
 
 | Endpoint | Query parameters | Default and limits |
@@ -186,4 +224,5 @@ data you want to keep.
 | `app/controllers/` | HTTP routes (Flask blueprints) |
 | `app/services/` | Business rules, no HTTP |
 | `migrations/` | Alembic migrations |
-| `app/checker/` | The checker process: state machine, probe, scheduler, recorder, `flask checker` command |
+| `app/checker/` | The checker process: state machine, probe, guard, scheduler, recorder, `flask checker` command |
+| `app/security/` | Which addresses we may connect to (`ssrf.py`), with no HTTP and no database |
