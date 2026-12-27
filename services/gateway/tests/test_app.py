@@ -5,7 +5,12 @@ from app.config import Config
 
 
 def test_the_app_keeps_its_configuration():
-    config = Config.from_env({"UPSTREAM_URL": "http://localhost:5001"})
+    config = Config.from_env(
+        {
+            "UPSTREAM_URL": "http://localhost:5001",
+            "API_KEYS": "alice:" + "a" * 64,
+        }
+    )
     assert create_app(config).config["APP_CONFIG"] is config
 
 
