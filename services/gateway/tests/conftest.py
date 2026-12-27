@@ -1,9 +1,11 @@
+import httpx
 import pytest
 from flask import g, request
 
 from app import create_app
 from app.config import Config
 from app.services.keys import hash_key
+from app.services.upstream import Upstream
 
 KEY = "hm_key-used-by-the-tests"
 OTHER_KEY = "hm_another-key-for-the-tests"
@@ -20,9 +22,31 @@ def config():
     )
 
 
+class FakeHealthService:
+    """Stands in for health-service: records what it received, answers what the test says."""
+
+    def __init__(self):
+        self.requests: list[httpx.Request] = []
+        self.respond = lambda request: httpx.Response(200, json={"ok": True})
+
+    def __call__(self, request):
+        self.requests.append(request)
+        return self.respond(request)
+
+
 @pytest.fixture
-def app(config):
-    app = create_app(config)
+def health_service():
+    return FakeHealthService()
+
+
+@pytest.fixture
+def app(config, health_service):
+    upstream = Upstream(
+        config.upstream_url,
+        timeout=config.upstream_timeout_seconds,
+        transport=httpx.MockTransport(health_service),
+    )
+    app = create_app(config, upstream=upstream)
 
     # Routes that exist only in tests, to look at what the framework around them does.
     @app.get("/_test/ping")
@@ -48,3 +72,8 @@ def app(config):
 @pytest.fixture
 def client(app):
     return app.test_client()
+
+
+@pytest.fixture
+def auth():
+    return {"Authorization": f"Bearer {KEY}"}

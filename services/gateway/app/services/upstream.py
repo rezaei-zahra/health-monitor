@@ -36,11 +36,13 @@ class Upstream:
     ) -> None:
         # One client for the life of the process: it keeps connections open and reuses them.
         # follow_redirects=False: a redirect from upstream is an answer, not an instruction.
+        # trust_env=False: ignore environment proxy settings and connect directly.
         self._client = httpx.Client(
             base_url=base_url,
             timeout=timeout,
             follow_redirects=False,
             transport=transport,
+            trust_env=False,
         )
 
     def forward(
@@ -54,15 +56,24 @@ class Upstream:
         request_id: str | None = None,
     ) -> UpstreamResponse:
         sent = {k: v for k, v in headers.items() if k.lower() in FORWARDED_REQUEST_HEADERS}
+
         if request_id:
             sent["X-Request-ID"] = request_id
+
         url = httpx.URL(f"/{path}").copy_with(query=query or None)
+
         try:
-            response = self._client.request(method, url, content=body or None, headers=sent)
+            response = self._client.request(
+                method,
+                url,
+                content=body or None,
+                headers=sent,
+            )
         except httpx.TimeoutException as exc:
             raise UpstreamTimeoutError(str(exc)) from exc
         except httpx.TransportError as exc:
             raise UpstreamUnavailableError(str(exc)) from exc
+
         return UpstreamResponse(
             status=response.status_code,
             body=response.content,
