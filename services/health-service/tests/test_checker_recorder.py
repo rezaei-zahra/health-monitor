@@ -8,7 +8,7 @@ from app.checker.recorder import load_health, make_recorder
 from app.checker.runner import CheckOutcome
 from app.checker.state import Health, State, Transition
 from app.extensions import db
-from app.models import CheckResult, Incident, TargetHealth
+from app.models import CheckResult, Incident, OutboxEvent, TargetHealth
 from app.services import target_service
 from app.views.target import TargetCreate
 
@@ -53,7 +53,12 @@ def record(tables, clock):
 
 def outcome(target, state, previous=None, error=None, failures=0, successes=0) -> CheckOutcome:
     ok = error is None
-    result = ProbeResult(ok=ok, status_code=200 if ok else 503, latency_ms=12.5, error=error)
+    result = ProbeResult(
+        ok=ok,
+        status_code=200 if ok else 503,
+        latency_ms=12.5,
+        error=error,
+    )
     transition = Transition(
         health=Health(state=state, failures=failures, successes=successes),
         previous=previous or state,
@@ -136,7 +141,7 @@ def test_a_degraded_target_has_no_incident(record, target):
 
 def test_a_missed_transition_is_repaired_by_the_next_result(record, target):
     """If the write that should have opened the incident was lost, the next DOWN result fixes it."""
-    record(outcome(target, State.DOWN, error="timeout", failures=5))  # note: no transition to DOWN
+    record(outcome(target, State.DOWN, error="timeout", failures=5))
 
     (incident,) = incidents()
     assert incident.ended_at is None
@@ -161,3 +166,105 @@ def test_load_health_gives_back_what_was_stored(tables, record, target):
     record(outcome(target, State.DOWN, previous=State.DEGRADED, error="timeout", failures=3))
 
     assert load_health(tables) == {target.id: Health(state=State.DOWN, failures=3, successes=0)}
+
+
+# --- events for other services (the outbox) -----------------------------------
+
+
+def events() -> list[OutboxEvent]:
+    return list(db.session.scalars(select(OutboxEvent).order_by(OutboxEvent.seq)))
+
+
+def transitions() -> list[tuple[str, str]]:
+    return [(event.payload["from"], event.payload["to"]) for event in events()]
+
+
+def test_the_first_probe_is_an_event_from_unknown(record, target, clock):
+    record(outcome(target, State.UP, previous=State.UNKNOWN, successes=1))
+
+    (event,) = events()
+    assert event.event_type == "target.state_changed"
+    assert event.payload["target_id"] == str(target.id)
+    assert event.payload["target_name"] == "sample"
+    assert (event.payload["from"], event.payload["to"]) == ("unknown", "up")
+    assert event.created_at.replace(tzinfo=UTC) == T0
+    assert event.published_at is None
+
+
+def test_no_event_while_the_state_stays_the_same(record, target, clock):
+    record(outcome(target, State.UP, previous=State.UNKNOWN, successes=1))
+
+    for _ in range(3):
+        clock.advance(seconds=30)
+        record(outcome(target, State.UP, successes=2))
+
+    assert len(events()) == 1
+
+
+def test_every_change_is_an_event_in_order(record, target, clock):
+    steps = [
+        outcome(target, State.UP, previous=State.UNKNOWN, successes=1),
+        outcome(target, State.DEGRADED, previous=State.UP, error="timeout", failures=1),
+        outcome(target, State.DOWN, previous=State.DEGRADED, error="timeout", failures=3),
+        outcome(target, State.DOWN, error="timeout", failures=4),
+        outcome(target, State.UP, previous=State.DOWN, successes=2),
+    ]
+
+    for step in steps:
+        record(step)
+        clock.advance(seconds=30)
+
+    assert transitions() == [
+        ("unknown", "up"),
+        ("up", "degraded"),
+        ("degraded", "down"),
+        ("down", "up"),
+    ]
+
+
+def test_the_reason_is_the_error_of_the_probe_and_empty_on_recovery(record, target, clock):
+    record(outcome(target, State.DOWN, previous=State.DEGRADED, error="timeout", failures=3))
+    record(outcome(target, State.UP, previous=State.DOWN, successes=2))
+
+    down, up = events()
+    assert down.payload["reason"] == "timeout"
+    assert up.payload["reason"] is None
+
+
+def test_a_long_reason_is_cut_like_the_one_in_the_database(record, target):
+    record(outcome(target, State.DEGRADED, previous=State.UP, error="x" * 500, failures=1))
+
+    assert len(events()[0].payload["reason"]) == 200
+
+
+def test_the_event_follows_what_is_stored_not_what_the_checker_remembers(record, target, clock):
+    """A lost write must not hide a change: we compare with the row in the database."""
+    record(outcome(target, State.UP, previous=State.UNKNOWN, successes=1))
+    clock.advance(seconds=30)
+
+    # The checker "thinks" the target was already DOWN, but the database still says UP.
+    record(outcome(target, State.DOWN, previous=State.DOWN, error="timeout", failures=5))
+
+    assert transitions() == [("unknown", "up"), ("up", "down")]
+
+
+def test_the_event_is_stored_in_the_same_transaction_as_the_state(record, target, monkeypatch):
+    """If anything fails after the state was written, neither the state nor the event stays."""
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr("app.checker.recorder._reconcile_incident", explode)
+
+    with pytest.raises(RuntimeError):
+        record(outcome(target, State.DOWN, previous=State.DEGRADED, error="timeout", failures=3))
+
+    assert (count(TargetHealth), count(OutboxEvent), count(CheckResult)) == (0, 0, 0)
+
+
+def test_a_result_for_a_deleted_target_leaves_no_event(record, target):
+    target_service.delete_target(target.id)
+
+    record(outcome(target, State.UP, previous=State.UNKNOWN, successes=1))
+
+    assert count(OutboxEvent) == 0
