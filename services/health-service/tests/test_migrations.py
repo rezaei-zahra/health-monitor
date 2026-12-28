@@ -1,3 +1,4 @@
+import logging
 import uuid
 from pathlib import Path
 
@@ -65,3 +66,12 @@ def test_health_rows_get_their_counter_defaults_after_upgrade(app):
         row = connection.execute(sa.text("SELECT failures, successes FROM target_health")).one()
 
     assert (row.failures, row.successes) == (0, 0)
+
+
+def test_running_migrations_does_not_silence_the_application_loggers(app):
+    logger = logging.getLogger("app.access")
+    logger.disabled = False
+    upgrade(directory=MIGRATIONS)
+    # Alembic reads logging settings from alembic.ini; by default that switches off every
+    # logger that already exists, which would make the app go quiet after `flask db upgrade`.
+    assert logger.disabled is False

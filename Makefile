@@ -25,5 +25,6 @@ test:  ## Run tests (repo checks, then each service)
 	$(BIN)/pytest
 	cd tools/sample-target && ../../$(BIN)/pytest
 	cd services/health-service && ../../$(BIN)/pytest
+	cd services/gateway && ../../$(BIN)/pytest
 
 check: lint test  ## Everything CI runs
