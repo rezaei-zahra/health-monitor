@@ -28,6 +28,10 @@ def app():
         yield app
         _reset_database()
 
+        # Give the connections back. Without this every test leaves one open,
+        # and a real Postgres (100 connections by default) refuses new ones after about 500 tests.
+        db.engine.dispose()
+
 
 @pytest.fixture
 def tables(app):
