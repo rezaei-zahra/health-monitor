@@ -1,4 +1,5 @@
 import os
+import uuid
 
 import pytest
 from sqlalchemy import text
@@ -43,3 +44,25 @@ def tables(app):
 @pytest.fixture
 def client(tables):
     return tables.test_client()
+
+
+# A real Redis for the tests that need one. By default they are skipped, so a plain `pytest`
+# needs nothing installed. CI (and you) can run one: TEST_REDIS_URL=redis://localhost:6379/15
+TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL")
+
+
+@pytest.fixture
+def redis_url():
+    if not TEST_REDIS_URL:
+        pytest.skip("set TEST_REDIS_URL to run the tests that need a real Redis")
+    return TEST_REDIS_URL
+
+
+@pytest.fixture
+def stream(redis_url):
+    """A stream name nobody else uses, removed after the test."""
+    import redis
+
+    name = f"test-events-{uuid.uuid4().hex}"
+    yield name
+    redis.Redis.from_url(redis_url).delete(name)

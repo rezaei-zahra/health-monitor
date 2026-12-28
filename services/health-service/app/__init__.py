@@ -13,6 +13,7 @@ from app.config import Config
 from app.controllers import health, status, targets
 from app.errors import register_error_handlers
 from app.extensions import db, migrate
+from app.outbox.cli import outbox_cli
 from app.request_id import RequestIdFilter, init_request_id
 from app.security.ssrf import NetworkPolicy
 
@@ -54,6 +55,7 @@ def create_app(config: Config | None = None) -> Flask:
     migrate.init_app(app, db)
 
     app.cli.add_command(checker_cli)
+    app.cli.add_command(outbox_cli)
 
     app.register_blueprint(health.bp)
     app.register_blueprint(targets.bp)
