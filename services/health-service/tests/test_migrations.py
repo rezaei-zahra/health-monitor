@@ -72,6 +72,36 @@ def test_running_migrations_does_not_silence_the_application_loggers(app):
     logger = logging.getLogger("app.access")
     logger.disabled = False
     upgrade(directory=MIGRATIONS)
+
     # Alembic reads logging settings from alembic.ini; by default that switches off every
     # logger that already exists, which would make the app go quiet after `flask db upgrade`.
     assert logger.disabled is False
+
+
+def test_the_outbox_table_is_created_and_removed_by_the_third_migration(app):
+    upgrade(directory=MIGRATIONS)
+    assert "outbox_events" in table_names()
+
+    downgrade(directory=MIGRATIONS, revision="0002")
+
+    assert "outbox_events" not in table_names()
+    assert "incidents" in table_names()
+
+
+def test_outbox_sequence_numbers_come_from_the_database_after_upgrade(app):
+    """The migration, not only the model, must number the events by itself."""
+    upgrade(directory=MIGRATIONS)
+
+    with db.engine.begin() as connection:
+        for _ in range(2):
+            connection.execute(
+                sa.text(
+                    "INSERT INTO outbox_events (event_id, event_type, payload, created_at) "
+                    "VALUES (:id, 'x', '{}', '2026-12-25 12:00:00')"
+                ),
+                {"id": str(uuid.uuid4())},
+            )
+
+        seqs = connection.execute(sa.text("SELECT seq FROM outbox_events ORDER BY seq")).scalars()
+
+    assert list(seqs) == [1, 2]
