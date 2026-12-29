@@ -4,7 +4,10 @@ import sys
 
 from flask import Flask
 
+from app.cli import notifier_cli
 from app.config import Config
+from app.controllers import health
+from app.redis_client import make_redis
 
 
 def configure_logging(level: str) -> None:
@@ -22,7 +25,16 @@ def configure_logging(level: str) -> None:
 def create_app(config: Config | None = None) -> Flask:
     if config is None:
         config = Config.from_env(os.environ)
+
     configure_logging(config.log_level)
+
     app = Flask(__name__)
     app.config["APP_CONFIG"] = config
+
+    # Creating the client does not connect: the first command does.
+    app.extensions["redis"] = make_redis(config)
+
+    app.cli.add_command(notifier_cli)
+    app.register_blueprint(health.bp)
+
     return app
