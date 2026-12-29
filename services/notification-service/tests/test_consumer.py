@@ -419,3 +419,28 @@ def test_run_does_not_die_from_a_bug_in_handling_one_round(client, config, caplo
     stop.set()
     thread.join(timeout=3)
     assert "surprise" in caplog.text
+
+
+def test_run_creates_the_group_again_when_redis_lost_its_data(client, config, caplog):
+    channel = FakeChannel()
+    consumer = Consumer(client, config, [channel])
+    stop = threading.Event()
+
+    thread = run_in_thread(consumer, stop)
+
+    add_event(client, config.events_stream, name="before")
+    assert wait_for(lambda: channel.sent == ["[DOWN] before"])
+
+    # Simulate Redis restarting without its data.
+    client.delete(config.events_stream)
+
+    add_event(client, config.events_stream, name="after")
+
+    assert wait_for(
+        lambda: channel.sent == ["[DOWN] before", "[DOWN] after"],
+        seconds=8,
+    )
+
+    stop.set()
+    thread.join(timeout=3)
+    assert not thread.is_alive()

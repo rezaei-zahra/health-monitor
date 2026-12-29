@@ -63,10 +63,23 @@ class Consumer:
                 self.poll()
             except redis.RedisError as exc:
                 logger.warning("Redis problem, will retry: %s", exc)
+
+                if "NOGROUP" in str(exc):
+                    self._recreate_group()
+
                 stop.wait(1.0)
+
             except Exception:
                 logger.exception("unexpected error while handling events, will retry")
                 stop.wait(1.0)
+
+    def _recreate_group(self) -> None:
+        """Redis lost the stream or the group: make the group again."""
+        try:
+            self.setup()
+            logger.warning("the consumer group was missing and has been created again")
+        except redis.RedisError as exc:
+            logger.warning("cannot create the group again, will retry: %s", exc)
 
     # --- one round ---------------------------------------------------------------------------
     def poll(self) -> int:
