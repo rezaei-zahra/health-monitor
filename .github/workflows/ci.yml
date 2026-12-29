@@ -11,6 +11,21 @@ permissions:
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      TEST_REDIS_URL: redis://localhost:6379/15
+
     steps:
       - uses: actions/checkout@v4
 
@@ -23,6 +38,7 @@ jobs:
             tools/sample-target/requirements.txt
             services/health-service/requirements.txt
             services/gateway/requirements.txt
+            services/notification-service/requirements.txt
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -47,8 +63,13 @@ jobs:
         working-directory: services/gateway
         run: pytest
 
+      - name: Test (notification-service)
+        working-directory: services/notification-service
+        run: pytest
+
   sample-target-image:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
 
@@ -68,6 +89,7 @@ jobs:
 
   health-service-postgres:
     runs-on: ubuntu-latest
+
     services:
       postgres:
         image: postgres:16
