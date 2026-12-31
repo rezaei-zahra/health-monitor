@@ -134,3 +134,39 @@ jobs:
       - name: Test (health-service on Postgres and Redis)
         working-directory: services/health-service
         run: pytest
+
+  # Builds the images, starts the whole system and checks its safety settings (tools/check-stack.sh).
+  docker-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make a throw-away .env
+        run: |
+          key="hm_ci_$(openssl rand -hex 16)"
+          {
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "REDIS_PASSWORD=$(openssl rand -hex 16)"
+            echo "API_KEYS=ci:$(printf %s "$key" | sha256sum | cut -d' ' -f1)"
+          } > .env
+
+      - name: Check the Compose files
+        run: |
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml config -q
+
+      - name: Build and start
+        run: docker compose up -d --build --wait --wait-timeout 180
+
+      - name: Check the safety settings
+        run: tools/check-stack.sh
+
+      - name: Show the logs when something failed
+        if: failure()
+        run: docker compose logs --no-color --tail 80
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v
