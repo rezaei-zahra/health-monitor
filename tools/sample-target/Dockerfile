@@ -1,4 +1,6 @@
-FROM python:3.12-slim
+# The base image is an argument so a mirror or a pinned digest can be used without editing this file.
+ARG BASE_IMAGE=python:3.12-slim
+FROM ${BASE_IMAGE}
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
