@@ -150,6 +150,10 @@ jobs:
             echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
             echo "REDIS_PASSWORD=$(openssl rand -hex 16)"
             echo "API_KEYS=ci:$(printf %s "$key" | sha256sum | cut -d' ' -f1)"
+            # The notifier needs one channel to start. These two are fake: nothing is ever
+            # sent, because no target changes state during this job.
+            echo "TELEGRAM_BOT_TOKEN=ci-fake-token"
+            echo "TELEGRAM_CHAT_ID=0"
           } > .env
 
       - name: Check the Compose files
@@ -161,7 +165,7 @@ jobs:
         run: docker compose up -d --build --wait --wait-timeout 180
 
       - name: Check the safety settings
-        run: tools/check-stack.sh
+        run: bash tools/check-stack.sh
 
       - name: Show the logs when something failed
         if: failure()
