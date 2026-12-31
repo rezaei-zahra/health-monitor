@@ -1,0 +1,17 @@
+# The build context is this folder. Keep out everything that does not belong in the image:
+# a smaller context, faster builds, and no secrets by accident.
+**/__pycache__
+**/*.pyc
+
+.pytest_cache
+.ruff_cache
+.venv
+
+.env
+.env.*
+
+tests
+README.md
+pyproject.toml
+Dockerfile
+.dockerignore
