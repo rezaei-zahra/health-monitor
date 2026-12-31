@@ -1,14 +1,53 @@
+# The whole system: `docker compose up -d --build`. Only the gateway is reachable from the host.
+#
+# Networks (who can talk to whom). A service joins only the networks it needs:
+# edge the gateway; the host reaches it through one published port
+# api gateway <-> health-api. "internal": no way out to the internet
+# data db and redis, and everything that uses them. "internal" too
+# outbound the two services that must call out: the checker (probes targets) and the
+# notifier (email, Telegram)
+# So the gateway, the only service clients can reach, cannot even see the database.
+name: health-monitor
+
+# One block of safety settings, reused by every service of ours (a YAML anchor).
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - "no-new-privileges:true"
+  init: true
+  restart: unless-stopped
+  pids_limit: 200
+  mem_limit: 256m
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-build-args: &build-args
+  BASE_IMAGE: ${BASE_IMAGE:-python:3.12-slim}
+
+x-health-env: &health-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:-health}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-health}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
 services:
   db:
-    image: postgres:16
+    image: ${POSTGRES_IMAGE:-postgres:16}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-health}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-health}
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
+    networks:
+      - data
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -16,18 +55,156 @@ services:
       retries: 10
 
   redis:
-    image: redis:7
-    # Append every change to disk so a restart does not lose stream events.
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    image: ${REDIS_IMAGE:-redis:7}
+    # appendonly: write every change to disk, so a restart does not lose the events in the stream
+    # requirepass: every client must log in. Redis refuses outside clients that have no password.
+    command: ["sh", "-c", 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
     volumes:
       - redis-data:/data
+    networks:
+      - data
+    restart: unless-stopped
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$${REDIS_PASSWORD} redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Runs once and exits: brings the database schema up to date before anything else starts.
+  migrate:
+    <<: *hardening
+    restart: "no"
+    build:
+      context: services/health-service
+      args: *build-args
+    image: health-monitor/health-service
+    command: ["flask", "db", "upgrade"]
+    environment: *health-env
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - data
+
+  health-api:
+    <<: *hardening
+    build:
+      context: services/health-service
+      args: *build-args
+    image: health-monitor/health-service
+    environment: *health-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - api
+      - data
+
+  checker:
+    <<: *hardening
+    image: health-monitor/health-service
+    command: ["flask", "checker", "run"]
+    healthcheck:
+      disable: true
+    environment:
+      <<: *health-env
+      TARGET_ALLOWED_NETWORKS: ${TARGET_ALLOWED_NETWORKS:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - data
+      - outbound
+
+  relay:
+    <<: *hardening
+    image: health-monitor/health-service
+    command: ["flask", "outbox", "relay"]
+    healthcheck:
+      disable: true
+    environment: *health-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks:
+      - data
+
+  gateway:
+    <<: *hardening
+    build:
+      context: services/gateway
+      args: *build-args
+    image: health-monitor/gateway
+    environment:
+      UPSTREAM_URL: http://health-api:5001
+      API_KEYS: ${API_KEYS:?make a key with `python -m app.keytool NAME` and put it in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      health-api:
+        condition: service_healthy
+    networks:
+      - edge
+      - api
+
+  notifier:
+    <<: *hardening
+    build:
+      context: services/notification-service
+      args: *build-args
+    image: health-monitor/notification-service
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379/0
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      EMAIL_TO: ${EMAIL_TO:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - data
+      - outbound
+
+  # Only with `--profile demo`: a target to watch. Break it from the host with
+  # curl -X POST localhost:8000/control -H 'Content-Type: application/json' -d '{"status":503}'
+  # (see tools/sample-target/README.md). The checker reaches it at http://sample-target:8000/health.
+  sample-target:
+    <<: *hardening
+    profiles:
+      - demo
+    build:
+      context: tools/sample-target
+      args: *build-args
+    image: health-monitor/sample-target
+    environment:
+      CONTROL_TOKEN: ${CONTROL_TOKEN:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - outbound
+
+networks:
+  edge: {}
+  api:
+    internal: true
+  data:
+    internal: true
+  outbound:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
 
 volumes:
   db-data:
